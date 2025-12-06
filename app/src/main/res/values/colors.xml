@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Background colors -->
+    <color name="background_black">#000000</color>
+    <color name="background_semi_transparent">#B3000000</color>
+
+    <!-- Text colors -->
+    <color name="text_white">#FFFFFF</color>
+    <color name="text_light_gray">#CCCCCC</color>
+
+    <!-- Primary colors -->
+    <color name="depth_near_white">#FFFFFF</color>
+    <color name="depth_far_black">#000000</color>
+</resources>

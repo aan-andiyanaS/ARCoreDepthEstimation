@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Base AppCompat theme for ARCore Depth Visualization -->
+    <style name="Theme.ARCoreDepthEstimation" parent="Theme.AppCompat.Light.NoActionBar">
+        <!-- Hide action bar for full-screen depth visualization -->
+        <item name="windowNoTitle">true</item>
+        <item name="windowActionBar">false</item>
+        <item name="android:windowFullscreen">true</item>
+        
+        <!-- Dark background for depth visualization -->
+        <item name="android:windowBackground">@android:color/black</item>
+        
+        <!-- Disable the status bar for immersive experience -->
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+</resources>

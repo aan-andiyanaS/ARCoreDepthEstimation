@@ -1,0 +1,45 @@
+# Gradle
+.gradle
+/build
+/app/build
+*.gradle.bak
+
+# Android Studio
+.idea
+.idea/
+*.iml
+*.iws
+*.ipr
+*.swp
+*~
+.DS_Store
+
+# Local configuration file
+local.properties
+
+# Built files
+*.apk
+*.aar
+*.jks
+*.keystore
+
+# Log Files
+*.log
+
+# Generated files
+bin/
+gen/
+out/
+
+# IntelliJ
+*.class
+*.jar
+*.war
+*.ear
+
+# Misc
+.classpath
+.project
+.settings
+.metadata
+.recommenders
