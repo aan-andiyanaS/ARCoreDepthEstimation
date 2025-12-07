@@ -10,18 +10,23 @@ import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
 
 /**
- * Renderer for ARCore camera background and depth visualization overlay.
- * Handles all OpenGL rendering including camera feed and grayscale depth overlay.
+ * Renderer for ARCore camera background and rainbow heatmap depth visualization.
+ * Handles camera feed, heatmap overlay, optional raw depth, and PiP rendering.
  */
 class DepthARRenderer : GLSurfaceView.Renderer {
     companion object {
         private const val TAG = "DepthARRenderer"
+        private const val PIP_FRACTION = 0.27f
+        private const val PIP_MARGIN_FRACTION = 0.03f
     }
 
     private var session: Session? = null
     private var backgroundRenderer: BackgroundRenderer? = null
     private var depthRenderer: DepthRenderer? = null
     private var displayRotationManager: DisplayRotationManager? = null
+    @Volatile private var rawDepthSupported: Boolean = false
+    @Volatile private var useRawDepth: Boolean = false
+    @Volatile private var heatmapOnlyView: Boolean = true
 
     // Screen dimensions
     private var screenWidth = 1
@@ -38,6 +43,18 @@ class DepthARRenderer : GLSurfaceView.Renderer {
 
     fun setDisplayRotationManager(manager: DisplayRotationManager) {
         this.displayRotationManager = manager
+    }
+
+    fun setRawDepthSupported(supported: Boolean) {
+        rawDepthSupported = supported
+    }
+
+    fun setUseRawDepth(enabled: Boolean) {
+        useRawDepth = enabled
+    }
+
+    fun setHeatmapOnlyView(enabled: Boolean) {
+        heatmapOnlyView = enabled
     }
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
@@ -89,26 +106,42 @@ class DepthARRenderer : GLSurfaceView.Renderer {
             // Get current frame
             val frame = session.update()
             
-            // Draw camera background
-            bgRenderer.draw(frame)
+            // Decide current modes
+            val useRaw = useRawDepth && rawDepthSupported
+            val overlayAlpha = if (heatmapOnlyView) 1f else 0.75f
+
+            // Draw main view: either camera+overlay or heatmap-only.
+            if (!heatmapOnlyView) {
+                bgRenderer.draw(frame)
+            }
             val currentTransformedUvs = bgRenderer.getTransformedTexCoords()
-            
-            // Try to acquire and visualize depth
+
+            // Try to acquire and visualize depth (raw if enabled/supported)
             try {
                 val depthImage = try {
-                    frame.acquireDepthImage16Bits()
+                    if (useRaw) frame.acquireRawDepthImage16Bits() else frame.acquireDepthImage16Bits()
                 } catch (e: NotYetAvailableException) {
                     null
                 }
 
+                val confidenceImage = if (useRaw) {
+                    try {
+                        frame.acquireRawDepthConfidenceImage()
+                    } catch (e: Exception) {
+                        null
+                    }
+                } else null
+
                 depthImage?.use { image ->
                     if (image.width > 0 && image.height > 0) {
-                        Log.d(TAG, "Depth image acquired: ${image.width}x${image.height}")
+                        Log.d(TAG, "Depth image acquired: ${image.width}x${image.height} raw=$useRaw")
                         lastDepthWidth = image.width
                         lastDepthHeight = image.height
-                        depthRend.updateDepthTexture(image)
-                        depthRend.draw(currentTransformedUvs)
+                        depthRend.setOverlayAlpha(overlayAlpha)
+                        depthRend.updateDepthTexture(image, confidenceImage, nearMeters = 0.3f, midMeters = 1.5f, farMeters = 4.0f)
+                        depthRend.draw(currentTransformedUvs, alphaOverride = overlayAlpha)
                     }
+                    confidenceImage?.close()
                 } ?: run {
                     lastDepthWidth = 0
                     lastDepthHeight = 0
@@ -119,6 +152,9 @@ class DepthARRenderer : GLSurfaceView.Renderer {
                 lastDepthWidth = 0
                 lastDepthHeight = 0
             }
+
+            // Draw PiP overlay after main view
+            drawPip(frame, currentTransformedUvs, overlayAlpha)
             
             // Notify caller about frame update (for UI updates)
             onFrameUpdate?.invoke(frame)
@@ -135,4 +171,39 @@ class DepthARRenderer : GLSurfaceView.Renderer {
 
     fun getLatestDepthResolution(): Pair<Int, Int>? =
         if (lastDepthWidth > 0 && lastDepthHeight > 0) Pair(lastDepthWidth, lastDepthHeight) else null
+
+    /**
+     * Renders a small picture-in-picture preview in the top-right corner.
+     * - If the main view is heatmap-only, PiP shows the camera.
+     * - Otherwise PiP shows the heatmap at full opacity.
+     */
+    private fun drawPip(frame: Frame, transformedUvs: FloatArray, mainOverlayAlpha: Float) {
+        val bgRenderer = backgroundRenderer ?: return
+        val depthRend = depthRenderer ?: return
+
+        val pipWidth = (screenWidth * PIP_FRACTION).toInt().coerceAtLeast(1)
+        val pipHeight = (pipWidth * (screenHeight.toFloat() / screenWidth.toFloat())).toInt().coerceAtLeast(1)
+        val marginX = (screenWidth * PIP_MARGIN_FRACTION).toInt()
+        val marginY = (screenHeight * PIP_MARGIN_FRACTION).toInt()
+
+        val viewportX = screenWidth - pipWidth - marginX
+        val viewportY = screenHeight - pipHeight - marginY
+
+        // Draw pip
+        GLES20.glViewport(viewportX, viewportY, pipWidth, pipHeight)
+        if (heatmapOnlyView) {
+            // Main is depth, so show camera in PiP
+            bgRenderer.draw(frame)
+        } else {
+            if (lastDepthWidth == 0 || lastDepthHeight == 0) {
+                GLES20.glViewport(0, 0, screenWidth, screenHeight)
+                return
+            }
+            // Main is camera+overlay, show pure heatmap in PiP
+            depthRend.draw(transformedUvs, alphaOverride = 1f)
+        }
+
+        // Restore full viewport
+        GLES20.glViewport(0, 0, screenWidth, screenHeight)
+    }
 }

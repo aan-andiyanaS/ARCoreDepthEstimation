@@ -11,8 +11,8 @@ import java.nio.ByteOrder
 import java.nio.FloatBuffer
 
 /**
- * Renders grayscale depth visualization overlay on top of camera feed.
- * White = near objects (0.3m), Black = far objects (5m)
+ * Renders a rainbow heatmap depth visualization over the camera feed.
+ * Near = red/orange, Mid = yellow/green/cyan, Far = blue.
  */
 class DepthRenderer {
     companion object {
@@ -29,7 +29,7 @@ class DepthRenderer {
             }
         """
         
-        // Fragment shader - render depth grayscale texture
+        // Fragment shader - render depth heatmap texture
         private const val FRAGMENT_SHADER = """
             precision mediump float;
             uniform sampler2D depthTexture;
@@ -43,10 +43,10 @@ class DepthRenderer {
         """
         
         // Depth range for visualization (in meters)
-        private const val NEAR_METERS = 0.25f
-        private const val MID_METERS = 1.0f
-        private const val FAR_METERS = 3.0f
-        private const val OVERLAY_ALPHA = 0.75f // Global opacity multiplier for the heatmap
+        private const val NEAR_METERS = 0.3f
+        private const val MID_METERS = 1.5f
+        private const val FAR_METERS = 4.0f
+        private const val OVERLAY_ALPHA = 0.8f // Global opacity multiplier for the heatmap
     }
 
     private var program: Int = 0
@@ -127,7 +127,13 @@ class DepthRenderer {
      * Update the depth texture from a raw 16-bit depth image.
      * Converts depth values to grayscale: Near (white) to Far (black).
      */
-    fun updateDepthTexture(depthImage: Image) {
+    fun updateDepthTexture(
+        depthImage: Image,
+        confidenceImage: Image?,
+        nearMeters: Float = NEAR_METERS,
+        midMeters: Float = MID_METERS,
+        farMeters: Float = FAR_METERS
+    ) {
         val width = depthImage.width
         val height = depthImage.height
 
@@ -143,6 +149,12 @@ class DepthRenderer {
         val buffer = plane.buffer.order(ByteOrder.LITTLE_ENDIAN)
         val rowStride = plane.rowStride
         val pixelStride = plane.pixelStride
+
+        val confidencePlane = confidenceImage?.planes?.getOrNull(0)
+        val confidenceBuffer = confidencePlane?.buffer?.order(ByteOrder.nativeOrder())
+        val confidenceRowStride = confidencePlane?.rowStride ?: 0
+        val confidencePixelStride = confidencePlane?.pixelStride ?: 0
+
         val depthBuf = depthBuffer!!
 
         // Read depth, convert to meters, and map to heatmap color per pixel.
@@ -162,38 +174,40 @@ class DepthRenderer {
                     continue
                 }
 
-                // Per-pixel heatmap mapping: Blue (far) -> Green/Orange (mid) -> Red (near).
-                val (r, g, b) = when {
-                    depthMeters <= NEAR_METERS -> {
-                        // Very near: red to orange
-                        val t = (depthMeters / NEAR_METERS).coerceIn(0f, 1f)
-                        Triple(255, (165f * t).toInt(), 0)
-                    }
-                    depthMeters <= MID_METERS -> {
-                        // Orange -> Green
-                        val t = ((depthMeters - NEAR_METERS) / (MID_METERS - NEAR_METERS)).coerceIn(0f, 1f)
-                        Triple(
-                            (255f * (1f - t)).toInt(),
-                            (165f + (255f - 165f) * t).toInt(),
-                            0
-                        )
-                    }
-                    depthMeters <= FAR_METERS -> {
-                        // Green -> Blue
-                        val t = ((depthMeters - MID_METERS) / (FAR_METERS - MID_METERS)).coerceIn(0f, 1f)
-                        Triple(
-                            0,
-                            (255f * (1f - t)).toInt(),
-                            (255f * t).toInt()
-                        )
-                    }
-                    else -> {
-                        // Very far: dark blue
-                        Triple(0, 0, 160)
+                // Skip low-confidence raw depth pixels (confidence==0 means unreliable).
+                if (confidenceBuffer != null) {
+                    val conf = confidenceBuffer.get(confidenceRowStride * y + confidencePixelStride * x).toInt() and 0xFF
+                    if (conf == 0) {
+                        depthBuf[bufferIndex] = 0
+                        bufferIndex++
+                        rowOffset += pixelStride
+                        continue
                     }
                 }
 
-                val alpha = 170 // semi-transparent to keep camera visible
+                // Normalize to [0,1] within configured range.
+                val normalized = ((depthMeters - nearMeters) / (farMeters - nearMeters)).coerceIn(0f, 1f)
+
+                // Rainbow key colors: red/orange -> yellow -> green -> cyan -> blue.
+                val keyColors = arrayOf(
+                    floatArrayOf(1f, 0.16f, 0f),   // deep orange-red
+                    floatArrayOf(1f, 1f, 0f),      // yellow
+                    floatArrayOf(0f, 1f, 0f),      // green
+                    floatArrayOf(0f, 1f, 1f),      // cyan
+                    floatArrayOf(0f, 0f, 1f)       // blue
+                )
+
+                val segment = normalized * (keyColors.size - 1)
+                val idx = segment.toInt().coerceIn(0, keyColors.size - 2)
+                val t = segment - idx
+                val c0 = keyColors[idx]
+                val c1 = keyColors[idx + 1]
+
+                val r = ((c0[0] + (c1[0] - c0[0]) * t) * 255f).toInt()
+                val g = ((c0[1] + (c1[1] - c0[1]) * t) * 255f).toInt()
+                val b = ((c0[2] + (c1[2] - c0[2]) * t) * 255f).toInt()
+
+                val alpha = 220 // per-pixel alpha; modulated by uAlpha in shader.
                 depthBuf[bufferIndex] = Color.argb(
                     alpha,
                     r.coerceIn(0, 255),
@@ -219,7 +233,11 @@ class DepthRenderer {
     /**
      * Draw the depth overlay on top of the camera feed.
      */
-    fun draw(transformedTexCoords: FloatArray?) {
+    fun setOverlayAlpha(alpha: Float) {
+        overlayAlpha = alpha
+    }
+
+    fun draw(transformedTexCoords: FloatArray?, alphaOverride: Float? = null) {
         // Update UVs so the depth overlay matches the rotated/scaled camera background.
         transformedTexCoords?.let { coords ->
             if (coords.size == quadTexCoords.size) {
@@ -247,7 +265,7 @@ class DepthRenderer {
         val textureUniform = GLES20.glGetUniformLocation(program, "depthTexture")
         GLES20.glUniform1i(textureUniform, 1)
         if (alphaUniformLocation >= 0) {
-            GLES20.glUniform1f(alphaUniformLocation, overlayAlpha)
+            GLES20.glUniform1f(alphaUniformLocation, alphaOverride ?: overlayAlpha)
         }
 
         // Enable vertex attributes
