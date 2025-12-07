@@ -1,6 +1,14 @@
 # ARCore Depth Estimation Visualization
 
-Android app that overlays ARCore Depth API data as a color heatmap on the live camera feed. The app uses `Config.DepthMode.AUTOMATIC`, a `GLSurfaceView`, and OpenGL renderers to combine the camera background with a semi-transparent depth overlay.
+Android app that overlays ARCore Depth API data as a **heatmap** on the live camera feed. The app uses `Config.DepthMode.AUTOMATIC`, a `GLSurfaceView`, and OpenGL renderers to combine the camera background with a semi-transparent depth overlay.
+
+### 🎨 Heatmap Color Guide
+- **Red** = Very close (≤ 0.25m / 25 cm) — Your hand, very close objects
+- **Orange** = Close to medium (0.25m – 1.0m) — Desk, face distance  
+- **Green** = Medium distance (1.0m) — Person at arm's length
+- **Blue** = Far (1.0m – 3.0m+) — Walls, furniture
+- **Dark Blue** = Very far (> 3.0m) — Far background
+- **Transparent** = No valid depth data — Reflective surfaces
 
 ## What the app does
 - Uses a single `DepthVisualizationActivity` with a `GLSurfaceView`

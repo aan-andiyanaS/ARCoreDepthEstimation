@@ -4,8 +4,13 @@
 1. Open `ARCoreDepthEstimation` in Android Studio.
 2. Connect a physical device with Google Play Services for AR.
 3. Click **Run**; grant camera permission.
-4. Move the device; status turns to “Depth Available: YES” with resolution when depth frames arrive.
-5. Overlay colors: `Red = Near | Green/Orange = Mid | Blue = Far`. If the device lacks Depth API, you’ll just see the camera feed.
+4. Move the device; status turns to "Depth Available: YES" with resolution when depth frames arrive.
+5. Watch the **heatmap colors** appear:
+   - 🔴 **Red** = Very close (≤ 0.25m)
+   - 🟠 **Orange** = Close distance (0.25m – 1.0m)
+   - 🟢 **Green** = Medium distance (around 1.0m)
+   - 🔵 **Blue** = Far (1.0m – 3.0m+)
+   - If the device lacks Depth API, you'll just see the camera feed.
 
 ## What you have
 - GLSurfaceView-based app that overlays ARCore depth as a heatmap.

@@ -11,8 +11,9 @@ import java.nio.ByteOrder
 import java.nio.FloatBuffer
 
 /**
- * Renders grayscale depth visualization overlay on top of camera feed.
- * White = near objects (0.3m), Black = far objects (5m)
+ * Renders heatmap depth visualization overlay on top of camera feed.
+ * Red = very close (≤ 0.25m), Orange = close (0.25-1.0m), Green = mid (1.0m),
+ * Blue = far (1.0-3.0m+), Dark Blue = very far (> 3.0m), Transparent = invalid depth.
  */
 class DepthRenderer {
     companion object {
@@ -125,7 +126,7 @@ class DepthRenderer {
 
     /**
      * Update the depth texture from a raw 16-bit depth image.
-     * Converts depth values to grayscale: Near (white) to Far (black).
+     * Converts depth values to heatmap colors: red (near) → orange → green → blue (far).
      */
     fun updateDepthTexture(depthImage: Image) {
         val width = depthImage.width
