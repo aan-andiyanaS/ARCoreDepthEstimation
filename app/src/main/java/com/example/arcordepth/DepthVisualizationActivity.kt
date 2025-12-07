@@ -58,7 +58,7 @@ class DepthVisualizationActivity : AppCompatActivity() {
         legendTextView = findViewById(R.id.legend_text_view)
 
         // Set up legend text
-        legendTextView.text = "White = Near | Black = Far"
+        legendTextView.text = "Red = Near | Green/Orange = Mid | Blue = Far"
 
         // Configure GLSurfaceView for rendering
         setupGLSurfaceView()
@@ -77,17 +77,13 @@ class DepthVisualizationActivity : AppCompatActivity() {
         glSurfaceView.renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
         
         // Callback for frame updates (to update UI)
-        depthARRenderer?.onFrameUpdate = { frame ->
+        depthARRenderer?.onFrameUpdate = {
             runOnUiThread {
-                try {
-                    frame.acquireDepthImage16Bits().use { depthImage ->
-                        if (depthImage.width > 0) {
-                            statusTextView.text =
-                                "Depth Available: YES\nResolution: ${depthImage.width}x${depthImage.height}"
-                        }
-                    }
-                } catch (e: Exception) {
-                    statusTextView.text = "Depth Available: Waiting...\n(Move device to initialize)"
+                val depthResolution = depthARRenderer?.getLatestDepthResolution()
+                statusTextView.text = if (depthResolution != null) {
+                    "Depth Available: YES\nResolution: ${depthResolution.first}x${depthResolution.second}"
+                } else {
+                    "Depth Available: Waiting...\n(Move device to initialize)"
                 }
             }
         }
@@ -95,6 +91,7 @@ class DepthVisualizationActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        displayRotationManager?.onResume()
 
         if (!arCoreInstalled.get()) {
             checkArCoreAndRequestPermissions()
@@ -139,6 +136,7 @@ class DepthVisualizationActivity : AppCompatActivity() {
     override fun onPause() {
         super.onPause()
         glSurfaceView.onPause()
+        displayRotationManager?.onPause()
         arSession?.pause()
     }
 

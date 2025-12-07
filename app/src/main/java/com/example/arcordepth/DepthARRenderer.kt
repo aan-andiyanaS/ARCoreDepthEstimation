@@ -2,10 +2,10 @@ package com.example.arcordepth
 
 import android.opengl.GLES20
 import android.opengl.GLSurfaceView
-import android.opengl.Matrix
 import android.util.Log
 import com.google.ar.core.Frame
 import com.google.ar.core.Session
+import com.google.ar.core.exceptions.NotYetAvailableException
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
 
@@ -26,6 +26,8 @@ class DepthARRenderer : GLSurfaceView.Renderer {
     // Screen dimensions
     private var screenWidth = 1
     private var screenHeight = 1
+    @Volatile private var lastDepthWidth = 0
+    @Volatile private var lastDepthHeight = 0
 
     // Callback for depth frame updates
     var onFrameUpdate: ((Frame) -> Unit)? = null
@@ -89,24 +91,33 @@ class DepthARRenderer : GLSurfaceView.Renderer {
             
             // Draw camera background
             bgRenderer.draw(frame)
+            val currentTransformedUvs = bgRenderer.getTransformedTexCoords()
             
             // Try to acquire and visualize depth
             try {
-                val depthImage = frame.acquireDepthImage16Bits()
-                if (depthImage != null) {
-                    depthImage.use { image ->
-                        if (image.width > 0 && image.height > 0) {
-                            Log.d(TAG, "Depth image acquired: ${image.width}x${image.height}")
-                            depthRend.updateDepthTexture(image)
-                            depthRend.draw()
-                        }
+                val depthImage = try {
+                    frame.acquireDepthImage16Bits()
+                } catch (e: NotYetAvailableException) {
+                    null
+                }
+
+                depthImage?.use { image ->
+                    if (image.width > 0 && image.height > 0) {
+                        Log.d(TAG, "Depth image acquired: ${image.width}x${image.height}")
+                        lastDepthWidth = image.width
+                        lastDepthHeight = image.height
+                        depthRend.updateDepthTexture(image)
+                        depthRend.draw(currentTransformedUvs)
                     }
-                } else {
-                    Log.v(TAG, "Depth not available yet (null)")
+                } ?: run {
+                    lastDepthWidth = 0
+                    lastDepthHeight = 0
                 }
             } catch (e: Exception) {
                 // Depth not available yet; continue without it
                 Log.v(TAG, "Depth not available: ${e.message}")
+                lastDepthWidth = 0
+                lastDepthHeight = 0
             }
             
             // Notify caller about frame update (for UI updates)
@@ -121,4 +132,7 @@ class DepthARRenderer : GLSurfaceView.Renderer {
         backgroundRenderer?.shutdown()
         depthRenderer?.shutdown()
     }
+
+    fun getLatestDepthResolution(): Pair<Int, Int>? =
+        if (lastDepthWidth > 0 && lastDepthHeight > 0) Pair(lastDepthWidth, lastDepthHeight) else null
 }

@@ -8,6 +8,7 @@ import android.opengl.GLUtils
 import android.util.Log
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.nio.FloatBuffer
 
 /**
  * Renders grayscale depth visualization overlay on top of camera feed.
@@ -32,28 +33,50 @@ class DepthRenderer {
         private const val FRAGMENT_SHADER = """
             precision mediump float;
             uniform sampler2D depthTexture;
+            uniform float uAlpha;
             varying vec2 texCoord;
             void main() {
               vec4 depthColor = texture2D(depthTexture, texCoord);
-              // Output grayscale depth with full opacity (blending handled by GL state)
-              gl_FragColor = depthColor;
+              // Use texture alpha per pixel; modulate by global uAlpha for overall strength.
+              gl_FragColor = vec4(depthColor.rgb, depthColor.a * uAlpha);
             }
         """
         
         // Depth range for visualization (in meters)
-        private const val NEAR_METERS = 0.3f
-        private const val FAR_METERS = 5.0f
+        private const val NEAR_METERS = 0.25f
+        private const val MID_METERS = 1.0f
+        private const val FAR_METERS = 3.0f
+        private const val OVERLAY_ALPHA = 0.75f // Global opacity multiplier for the heatmap
     }
 
     private var program: Int = 0
     private var depthTextureId: Int = 0
     private var depthBitmap: Bitmap? = null
     private var depthBuffer: IntArray? = null
+
+    // Quad data
+    private val quadVertices = floatArrayOf(
+        -1f, -1f, 0f,
+        1f, -1f, 0f,
+        -1f, 1f, 0f,
+        1f, 1f, 0f
+    )
+    private val quadTexCoords = floatArrayOf(
+        0f, 1f,
+        1f, 1f,
+        0f, 0f,
+        1f, 0f
+    )
+    private val texCoordBuffer: FloatBuffer =
+        ByteBuffer.allocateDirect(quadTexCoords.size * 4)
+            .order(ByteOrder.nativeOrder())
+            .asFloatBuffer()
     
     private var vertexBufferId: Int = 0
     private var texCoordBufferId: Int = 0
     
-    private var overlayAlpha = 0.8f  // 80% opacity for depth overlay visibility
+    private var overlayAlpha = OVERLAY_ALPHA  // Global blend factor; per-pixel alpha comes from the texture.
+    private var alphaUniformLocation: Int = -1
 
     fun createOnGlThread(renderer: DepthARRenderer) {
         // Create shader program
@@ -73,42 +96,29 @@ class DepthRenderer {
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
 
         // Create vertex buffer (fullscreen quad)
-        val vertices = floatArrayOf(
-            -1f, -1f, 0f,
-            1f, -1f, 0f,
-            -1f, 1f, 0f,
-            1f, 1f, 0f
-        )
-        val vertexBuffer = ByteBuffer.allocateDirect(vertices.size * 4)
+        val vertexBuffer = ByteBuffer.allocateDirect(quadVertices.size * 4)
             .order(ByteOrder.nativeOrder())
             .asFloatBuffer()
-        vertexBuffer.put(vertices)
+        vertexBuffer.put(quadVertices)
         vertexBuffer.position(0)
 
         val vertexBuffers = IntArray(1)
         GLES20.glGenBuffers(1, vertexBuffers, 0)
         vertexBufferId = vertexBuffers[0]
         GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, vertexBufferId)
-        GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER, vertices.size * 4, vertexBuffer, GLES20.GL_STATIC_DRAW)
+        GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER, quadVertices.size * 4, vertexBuffer, GLES20.GL_STATIC_DRAW)
 
         // Create texture coordinate buffer
-        val texCoords = floatArrayOf(
-            0f, 1f,
-            1f, 1f,
-            0f, 0f,
-            1f, 0f
-        )
-        val texCoordBuffer = ByteBuffer.allocateDirect(texCoords.size * 4)
-            .order(ByteOrder.nativeOrder())
-            .asFloatBuffer()
-        texCoordBuffer.put(texCoords)
+        texCoordBuffer.put(quadTexCoords)
         texCoordBuffer.position(0)
 
         val texCoordBuffers = IntArray(1)
         GLES20.glGenBuffers(1, texCoordBuffers, 0)
         texCoordBufferId = texCoordBuffers[0]
         GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, texCoordBufferId)
-        GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER, texCoords.size * 4, texCoordBuffer, GLES20.GL_STATIC_DRAW)
+        GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER, quadTexCoords.size * 4, texCoordBuffer, GLES20.GL_DYNAMIC_DRAW)
+
+        alphaUniformLocation = GLES20.glGetUniformLocation(program, "uAlpha")
 
         Log.i(TAG, "DepthRenderer initialized")
     }
@@ -129,32 +139,69 @@ class DepthRenderer {
             Log.i(TAG, "Depth texture created: ${width}x${height}")
         }
 
-        val buffer = depthImage.planes[0].buffer
-        buffer.rewind()
-
+        val plane = depthImage.planes[0]
+        val buffer = plane.buffer.order(ByteOrder.LITTLE_ENDIAN)
+        val rowStride = plane.rowStride
+        val pixelStride = plane.pixelStride
         val depthBuf = depthBuffer!!
 
-        // Read and convert 16-bit depth data to grayscale ARGB
+        // Read depth, convert to meters, and map to heatmap color per pixel.
         var bufferIndex = 0
         for (y in 0 until height) {
+            var rowOffset = y * rowStride
             for (x in 0 until width) {
-                // Read 16-bit little-endian depth value (in millimeters)
-                val byte1 = buffer.get().toInt() and 0xFF
-                val byte2 = buffer.get().toInt() and 0xFF
-                val depthMm = byte1 or (byte2 shl 8)
+                // Read 16-bit little-endian depth value (millimeters)
+                val depthMm = buffer.getShort(rowOffset).toInt() and 0xFFFF
                 val depthMeters = depthMm / 1000f
 
-                // Normalize depth to [0, 1] range based on min/max
-                val normalized = ((depthMeters - NEAR_METERS) / (FAR_METERS - NEAR_METERS))
-                    .coerceIn(0f, 1f)
+                // If depth is invalid/zero, make pixel transparent.
+                if (depthMeters <= 0f) {
+                    depthBuf[bufferIndex] = 0 // alpha = 0
+                    bufferIndex++
+                    rowOffset += pixelStride
+                    continue
+                }
 
-                // Map to grayscale: Near (white/255) -> Far (black/0)
-                val intensity = (1f - normalized)
-                val gray = (intensity * 255f).toInt().coerceIn(0, 255)
+                // Per-pixel heatmap mapping: Blue (far) -> Green/Orange (mid) -> Red (near).
+                val (r, g, b) = when {
+                    depthMeters <= NEAR_METERS -> {
+                        // Very near: red to orange
+                        val t = (depthMeters / NEAR_METERS).coerceIn(0f, 1f)
+                        Triple(255, (165f * t).toInt(), 0)
+                    }
+                    depthMeters <= MID_METERS -> {
+                        // Orange -> Green
+                        val t = ((depthMeters - NEAR_METERS) / (MID_METERS - NEAR_METERS)).coerceIn(0f, 1f)
+                        Triple(
+                            (255f * (1f - t)).toInt(),
+                            (165f + (255f - 165f) * t).toInt(),
+                            0
+                        )
+                    }
+                    depthMeters <= FAR_METERS -> {
+                        // Green -> Blue
+                        val t = ((depthMeters - MID_METERS) / (FAR_METERS - MID_METERS)).coerceIn(0f, 1f)
+                        Triple(
+                            0,
+                            (255f * (1f - t)).toInt(),
+                            (255f * t).toInt()
+                        )
+                    }
+                    else -> {
+                        // Very far: dark blue
+                        Triple(0, 0, 160)
+                    }
+                }
 
-                // Create ARGB color
-                depthBuf[bufferIndex] = Color.argb(255, gray, gray, gray)
+                val alpha = 170 // semi-transparent to keep camera visible
+                depthBuf[bufferIndex] = Color.argb(
+                    alpha,
+                    r.coerceIn(0, 255),
+                    g.coerceIn(0, 255),
+                    b.coerceIn(0, 255)
+                )
                 bufferIndex++
+                rowOffset += pixelStride
             }
         }
 
@@ -172,7 +219,22 @@ class DepthRenderer {
     /**
      * Draw the depth overlay on top of the camera feed.
      */
-    fun draw() {
+    fun draw(transformedTexCoords: FloatArray?) {
+        // Update UVs so the depth overlay matches the rotated/scaled camera background.
+        transformedTexCoords?.let { coords ->
+            if (coords.size == quadTexCoords.size) {
+                texCoordBuffer.put(coords)
+                texCoordBuffer.position(0)
+                GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, texCoordBufferId)
+                GLES20.glBufferSubData(
+                    GLES20.GL_ARRAY_BUFFER,
+                    0,
+                    coords.size * 4,
+                    texCoordBuffer
+                )
+            }
+        }
+
         // Configure blending for semi-transparent depth overlay
         GLES20.glEnable(GLES20.GL_BLEND)
         GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
@@ -184,6 +246,9 @@ class DepthRenderer {
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, depthTextureId)
         val textureUniform = GLES20.glGetUniformLocation(program, "depthTexture")
         GLES20.glUniform1i(textureUniform, 1)
+        if (alphaUniformLocation >= 0) {
+            GLES20.glUniform1f(alphaUniformLocation, overlayAlpha)
+        }
 
         // Enable vertex attributes
         val positionHandle = GLES20.glGetAttribLocation(program, "vPosition")

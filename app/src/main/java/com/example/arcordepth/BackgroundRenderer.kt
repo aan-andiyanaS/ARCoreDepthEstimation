@@ -5,6 +5,7 @@ import android.util.Log
 import com.google.ar.core.Frame
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.nio.FloatBuffer
 
 /**
  * Renders the ARCore camera background using the external texture.
@@ -43,6 +44,35 @@ class BackgroundRenderer {
     val textureId: Int
         get() = textures[0]
 
+    // Quad data
+    private val quadVertices = floatArrayOf(
+        -1f, -1f, 0f,  // bottom-left
+        1f, -1f, 0f,   // bottom-right
+        -1f, 1f, 0f,   // top-left
+        1f, 1f, 0f     // top-right
+    )
+
+    // Base camera UVs (will be transformed by ARCore to handle rotation/aspect)
+    private val quadTexCoords = floatArrayOf(
+        0f, 1f,
+        1f, 1f,
+        0f, 0f,
+        1f, 0f
+    )
+    private val quadTexCoordsBuffer: FloatBuffer =
+        ByteBuffer.allocateDirect(quadTexCoords.size * 4)
+            .order(ByteOrder.nativeOrder())
+            .asFloatBuffer()
+            .apply {
+                put(quadTexCoords)
+                position(0)
+            }
+    private val transformedTexCoordsBuffer: FloatBuffer =
+        ByteBuffer.allocateDirect(quadTexCoords.size * 4)
+            .order(ByteOrder.nativeOrder())
+            .asFloatBuffer()
+    private val transformedTexCoords = FloatArray(quadTexCoords.size)
+
     private var vertexBufferId: Int = 0
     private var texCoordBufferId: Int = 0
 
@@ -68,42 +98,28 @@ class BackgroundRenderer {
         )
 
         // Create vertex buffer (fullscreen quad)
-        val vertices = floatArrayOf(
-            -1f, -1f, 0f,  // bottom-left
-            1f, -1f, 0f,   // bottom-right
-            -1f, 1f, 0f,   // top-left
-            1f, 1f, 0f     // top-right
-        )
-        val vertexBuffer = ByteBuffer.allocateDirect(vertices.size * 4)
+        val vertexBuffer = ByteBuffer.allocateDirect(quadVertices.size * 4)
             .order(ByteOrder.nativeOrder())
             .asFloatBuffer()
-        vertexBuffer.put(vertices)
+        vertexBuffer.put(quadVertices)
         vertexBuffer.position(0)
 
         val vertexBuffers = IntArray(1)
         GLES20.glGenBuffers(1, vertexBuffers, 0)
         vertexBufferId = vertexBuffers[0]
         GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, vertexBufferId)
-        GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER, vertices.size * 4, vertexBuffer, GLES20.GL_STATIC_DRAW)
-
-        // Create texture coordinate buffer
-        val texCoords = floatArrayOf(
-            0f, 1f,  // bottom-left
-            1f, 1f,  // bottom-right
-            0f, 0f,  // top-left
-            1f, 0f   // top-right
-        )
-        val texCoordBuffer = ByteBuffer.allocateDirect(texCoords.size * 4)
-            .order(ByteOrder.nativeOrder())
-            .asFloatBuffer()
-        texCoordBuffer.put(texCoords)
-        texCoordBuffer.position(0)
+        GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER, quadVertices.size * 4, vertexBuffer, GLES20.GL_STATIC_DRAW)
 
         val texCoordBuffers = IntArray(1)
         GLES20.glGenBuffers(1, texCoordBuffers, 0)
         texCoordBufferId = texCoordBuffers[0]
         GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, texCoordBufferId)
-        GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER, texCoords.size * 4, texCoordBuffer, GLES20.GL_STATIC_DRAW)
+        GLES20.glBufferData(
+            GLES20.GL_ARRAY_BUFFER,
+            quadTexCoords.size * 4,
+            quadTexCoordsBuffer,
+            GLES20.GL_DYNAMIC_DRAW
+        )
 
         Log.i(TAG, "BackgroundRenderer initialized with texture=$textureId")
     }
@@ -111,6 +127,21 @@ class BackgroundRenderer {
     fun draw(frame: Frame) {
         // Use the background program
         GLES20.glUseProgram(program)
+
+        // Transform camera UVs to match the current display rotation/aspect.
+        quadTexCoordsBuffer.position(0)
+        transformedTexCoordsBuffer.position(0)
+        frame.transformDisplayUvCoords(quadTexCoordsBuffer, transformedTexCoordsBuffer)
+        transformedTexCoordsBuffer.position(0)
+        transformedTexCoordsBuffer.get(transformedTexCoords, 0, transformedTexCoords.size)
+        transformedTexCoordsBuffer.position(0)
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, texCoordBufferId)
+        GLES20.glBufferSubData(
+            GLES20.GL_ARRAY_BUFFER,
+            0,
+            transformedTexCoords.size * 4,
+            transformedTexCoordsBuffer
+        )
 
         // Bind camera texture
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
@@ -136,6 +167,8 @@ class BackgroundRenderer {
         GLES20.glDisableVertexAttribArray(positionHandle)
         GLES20.glDisableVertexAttribArray(texCoordHandle)
     }
+
+    fun getTransformedTexCoords(): FloatArray = transformedTexCoords
 
     fun shutdown() {
         if (textures[0] > 0) {
