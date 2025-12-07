@@ -30,12 +30,16 @@ ARCoreDepthEstimation/
 ├── app/src/main/
 │   ├── AndroidManifest.xml                     # Permissions + Features
 │   ├── java/com/example/arcordepth/
-│   │   ├── DepthVisualizationActivity.kt       # Main entry point
-│   │   ├── DepthUtils.kt                        # Depth utilities
-│   │   └── PermissionManager.kt                 # Permission helper
+│   │   ├── DepthVisualizationActivity.kt       # Main entry point (lifecycle)
+│   │   ├── DepthARRenderer.kt                  # Master GL renderer
+│   │   ├── BackgroundRenderer.kt               # Camera feed rendering
+│   │   ├── DepthRenderer.kt                    # Depth visualization overlay
+│   │   ├── DisplayRotationManager.kt           # Device rotation handling
+│   │   ├── DepthUtils.kt                       # Depth utilities
+│   │   └── PermissionManager.kt                # Permission helper
 │   └── res/
 │       ├── layout/activity_depth_visualization.xml
-│       └── values/{strings.xml, colors.xml}
+│       └── values/strings.xml
 ├── README.md                                   # Main documentation
 ├── SETUP.md                                    # Setup instructions
 └── DEPTH_VISUALIZATION_EXPLAINED.md            # Technical deep-dive
@@ -45,54 +49,169 @@ ARCoreDepthEstimation/
 
 ## 🔑 Key Code Snippets
 
-### 1. Enable Depth Mode
-```kotlin
-val session = Session(context)
-if (session.isDepthModeSupported(Config.DepthMode.AUTOMATIC)) {
-    val config = session.config
-    config.depthMode = Config.DepthMode.AUTOMATIC
-    session.configure(config)
-}
-```
+### 1. Initialize ARCore Session with Depth
 
-### 2. Acquire Depth Image Each Frame
 ```kotlin
-val frame = session.update()
-try {
-    frame.acquireDepthImage16Bits().use { depthImage ->
-        val width = depthImage.width
-        val height = depthImage.height
-        // Process depth data (read 16-bit values in millimeters)
+// In DepthVisualizationActivity.kt
+private fun setupGLSurfaceView() {
+    // Create renderer & display rotation manager
+    depthARRenderer = DepthARRenderer()
+    displayRotationManager = DisplayRotationManager(this)
+    
+    glSurfaceView.setRenderer(depthARRenderer)
+}
+
+override fun onResume() {
+    super.onResume()
+    
+    if (arSession == null) {
+        arSession = Session(this)
+        
+        // Enable Depth API
+        val config = arSession!!.config
+        if (arSession!!.isDepthModeSupported(Config.DepthMode.AUTOMATIC)) {
+            config.depthMode = Config.DepthMode.AUTOMATIC
+            arSession!!.configure(config)
+        }
+        
+        // Connect to renderer
+        depthARRenderer?.setSession(arSession!!)
+        depthARRenderer?.setDisplayRotationManager(displayRotationManager!!)
     }
-} catch (e: NotYetAvailableException) {
-    // Depth not ready yet (normal during initialization)
+    
+    arSession?.resume()
+    glSurfaceView.onResume()
 }
 ```
 
-### 3. Convert Depth to Grayscale ARGB
+### 2. Master Renderer - Orchestrate Camera + Depth
+
 ```kotlin
-val depthMm = 1500  // 1.5 meters (in millimeters)
-val color = DepthUtils.depthToGrayscaleColor(
-    depthMm,
-    nearMeters = 0.3f,  // 30 cm
-    farMeters = 5.0f    // 5 m
-)
-// Result: ARGB color (grayscale based on distance)
+// In DepthARRenderer.kt
+override fun onDrawFrame(gl: GL10?) {
+    GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
+    
+    val session = session ?: return
+    
+    // Update display rotation (critical for correct orientation!)
+    displayRotationManager?.updateSessionIfNeeded(session)
+    
+    // Set camera texture & get frame
+    session.setCameraTextureName(bgRenderer.textureId)
+    val frame = session.update()
+    
+    // Render camera background
+    bgRenderer.draw(frame)
+    
+    // Acquire & render depth
+    try {
+        val depthImage = frame.acquireDepthImage16Bits()
+        if (depthImage != null) {
+            depthImage.use { image ->
+                depthRend.updateDepthTexture(image)
+                depthRend.draw()
+            }
+        }
+    } catch (e: NotYetAvailableException) {
+        // Depth not available yet (normal at startup)
+    }
+}
 ```
 
-### 4. Request Camera Permission
+### 3. Convert 16-bit Depth to Grayscale
+
 ```kotlin
-if (ContextCompat.checkSelfPermission(
-    this, Manifest.permission.CAMERA
-) == PackageManager.PERMISSION_GRANTED
+// In DepthRenderer.kt
+fun updateDepthTexture(depthImage: Image) {
+    val width = depthImage.width
+    val height = depthImage.height
+    
+    if (depthBitmap == null || depthBitmap!!.width != width) {
+        depthBitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        depthBuffer = IntArray(width * height)
+    }
+    
+    val buffer = depthImage.planes[0].buffer
+    var bufferIndex = 0
+    
+    for (y in 0 until height) {
+        for (x in 0 until width) {
+            // Read 16-bit little-endian depth value (in millimeters)
+            val byte1 = buffer.get().toInt() and 0xFF
+            val byte2 = buffer.get().toInt() and 0xFF
+            val depthMm = byte1 or (byte2 shl 8)
+            val depthMeters = depthMm / 1000f
+            
+            // Normalize depth to [0, 1] range
+            val normalized = ((depthMeters - 0.3f) / (5.0f - 0.3f))
+                .coerceIn(0f, 1f)
+            
+            // Map to grayscale: Near (white/255) to Far (black/0)
+            val intensity = 1f - normalized
+            val gray = (intensity * 255f).toInt().coerceIn(0, 255)
+            
+            // Store ARGB pixel
+            depthBuffer!![bufferIndex] = Color.argb(255, gray, gray, gray)
+            bufferIndex++
+        }
+    }
+    
+    // Upload bitmap to texture
+    depthBitmap?.setPixels(depthBuffer!!, 0, width, 0, 0, width, height)
+    GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, depthTextureId)
+    GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, depthBitmap!!, 0)
+}
+```
+
+### 4. Handle Display Rotation
+
+```kotlin
+// In DisplayRotationManager.kt
+fun updateSessionIfNeeded(session: Session) {
+    if (activity == null) return
+    
+    val rotation = activity.display?.rotation ?: Surface.ROTATION_0
+    if (rotation == prevRotation) return
+    
+    prevRotation = rotation
+    
+    // THIS IS CRITICAL: Tell ARCore about display geometry!
+    session.setDisplayGeometry(rotation, screenWidth, screenHeight)
+}
+```
+
+### 5. Request Camera Permission
+
+```kotlin
+// In DepthVisualizationActivity.kt
+private fun requestCameraPermission() {
+    if (ContextCompat.checkSelfPermission(
+        this, Manifest.permission.CAMERA
+    ) == PackageManager.PERMISSION_GRANTED
+    ) {
+        cameraPermissionGranted = true
+    } else {
+        ActivityCompat.requestPermissions(
+            this,
+            arrayOf(Manifest.permission.CAMERA),
+            CAMERA_PERMISSION_CODE
+        )
+    }
+}
+
+override fun onRequestPermissionsResult(
+    requestCode: Int,
+    permissions: Array<out String>,
+    grantResults: IntArray
 ) {
-    // Permission granted
-} else {
-    ActivityCompat.requestPermissions(
-        this,
-        arrayOf(Manifest.permission.CAMERA),
-        CAMERA_PERMISSION_CODE
-    )
+    super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+    
+    if (requestCode == CAMERA_PERMISSION_CODE) {
+        if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+            cameraPermissionGranted = true
+            onResume()  // Restart with permission granted
+        }
+    }
 }
 ```
 
@@ -110,44 +229,45 @@ if (ContextCompat.checkSelfPermission(
 | 3000 | 3.0 | 26 | Very dark gray |
 | 5000 | 5.0 | 0 | **Black** |
 
----
-
-## 🎯 Troubleshooting Quick Reference
-
-| Issue | Cause | Fix |
-|-------|-------|-----|
-| App crashes on startup | ARCore not installed | Install Google Play Services for AR |
-| "Permission Denied" | Camera permission not granted | Re-grant in Settings > Apps > Permissions |
-| "Depth Supported: OFF" | Device doesn't support Depth API | Test on different device or check device specs |
-| Black screen | Depth initializing | Move device slowly for 5-10 seconds |
-| No ImageView updates | Permission denied silently | Check logcat for errors |
-| App runs but no visualization | ARCore not ready | Ensure sufficient lighting and environment features |
+### Conversion Formula
+```
+depth_meters = depth_mm / 1000
+normalized = (depth_meters - 0.3) / (5.0 - 0.3)  # Clamp to [0,1]
+gray_value = (1 - normalized) * 255  # Invert: near=white, far=black
+```
 
 ---
 
-## 🔧 Configuration Parameters
+## 🎯 Common Issues & Fixes
 
-### Depth Range (in DepthVisualizationActivity.kt)
-```kotlin
-const val NEAR_METERS = 0.3f  // Minimum depth (30 cm)
-const val FAR_METERS = 5.0f   // Maximum depth (5 m)
-```
-**Adjust these to focus on your use case:**
-- Close-up objects: `NEAR_METERS = 0.1f`, `FAR_METERS = 1.0f`
-- Distant objects: `NEAR_METERS = 1.0f`, `FAR_METERS = 10.0f`
+| Issue | Root Cause | Solution |
+|-------|-----------|----------|
+| Camera rotated/skewed | `setDisplayGeometry()` not called | Ensure `displayRotationManager.updateSessionIfNeeded(session)` is called every frame |
+| Depth overlay not visible | Texture not uploaded to GPU | Check `GLUtils.texImage2D()` is called after `bitmap.setPixels()` |
+| Black screen | Session paused or not resumed | Call `arSession?.resume()` in `onResume()` |
+| "Depth not available" | Device doesn't support Depth API | Test on device with ToF/LiDAR sensor |
+| Permission denied | Camera permission not granted | Check permission granted in Settings > Apps > Permissions |
+| Blinking/flickering | Depth texture being updated slowly | Ensure depth conversion is done on GL thread |
 
-### Depth Image Resolution (in DepthVisualizationActivity.kt)
+---
+
+## 🔧 Key Configuration Parameters
+
+### Depth Range (in DepthRenderer.kt)
+
 ```kotlin
-const val DEPTH_WIDTH = 256   // 256×256 depth map
-const val DEPTH_HEIGHT = 256
-```
-**For better performance on slow devices:**
-```kotlin
-const val DEPTH_WIDTH = 128   // Lower resolution = faster
-const val DEPTH_HEIGHT = 128
+companion object {
+    private const val NEAR_METERS = 0.3f   // Minimum depth (30 cm)
+    private const val FAR_METERS = 5.0f    // Maximum depth (5 m)
+}
 ```
 
-### Frame Rate (in DepthVisualizationActivity.kt)
+**Adjust based on your use case:**
+- 📱 Close-up (hands): `0.1f` to `1.0f`
+- 🎮 Medium (arm's reach): `0.3f` to `3.0f`
+- 📡 Distant (room): `1.0f` to `10.0f`
+
+### Overlay Opacity (in DepthRenderer.kt)
 ```kotlin
 Thread.sleep(16)  // ~60 FPS (1000ms / 60 = 16.67ms)
 ```

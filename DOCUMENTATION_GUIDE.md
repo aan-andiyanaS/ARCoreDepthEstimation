@@ -110,7 +110,10 @@ Start here to navigate all project documentation!
 ### "I want to understand how it works"
 1. **Start**: `README.md` → "Technical Details" section
 2. **Then**: `DEPTH_VISUALIZATION_EXPLAINED.md` (full explanation)
-3. **Deep dive**: Read code comments in `DepthVisualizationActivity.kt`
+3. **Deep dive**: Read code comments in these files:
+   - `DepthARRenderer.kt` - Main rendering pipeline
+   - `DepthRenderer.kt` - Depth conversion & GPU upload
+   - `DisplayRotationManager.kt` - Display rotation handling
 
 ### "I want to troubleshoot an issue"
 1. **Quick check**: `QUICK_REFERENCE.md` → "Troubleshooting Quick Reference"
@@ -135,8 +138,11 @@ Start here to navigate all project documentation!
 
 ### "I want to extend the app"
 1. **Overview**: `PROJECT_DELIVERY_SUMMARY.md` → "Extension Points"
-2. **Ideas**: `QUICK_REFERENCE.md` → "Customization Ideas"
-3. **Code**: Review utility classes in `app/src/main/java/com/example/arcordepth/`
+2. **Architecture**: `FILES_MANIFEST.md` → Understanding 7-file structure
+3. **Code review**: Start with:
+   - `DepthARRenderer.kt` - Master renderer (rendering pipeline orchestration)
+   - `DepthRenderer.kt` - Depth visualization (custom color maps here)
+   - `DepthUtils.kt` - Utility functions (extend with new conversions)
 
 ### "I'm a teacher/educator using this project"
 1. **Overview**: `README.md`
@@ -172,10 +178,12 @@ Start here to navigate all project documentation!
 - **SETUP.md**: Permission troubleshooting
 - **QUICK_REFERENCE.md**: Permission code snippets
 
-### Depth Processing
-- **README.md**: Depth-to-grayscale mapping rules
+### Depth Visualization
+- **README.md**: Depth-to-grayscale mapping rules & rendering pipeline
 - **DEPTH_VISUALIZATION_EXPLAINED.md**: Complete algorithm walkthrough
 - **QUICK_REFERENCE.md**: Depth value reference table
+- **DepthRenderer.kt**: GPU-accelerated rendering & texture upload
+- **DepthUtils.kt**: Color conversion functions
 
 ### Troubleshooting
 - **SETUP.md**: Comprehensive troubleshooting matrix
@@ -301,9 +309,12 @@ Start here to navigate all project documentation!
 - **Black screen** → QUICK_REFERENCE.md, Troubleshooting table
 
 ### Code Examples
-- **ARCore code** → QUICK_REFERENCE.md, Key code snippets
-- **Permission code** → QUICK_REFERENCE.md, Key code snippets
-- **Depth conversion code** → README.md, Code Examples
+- **ARCore integration** → `DepthARRenderer.kt` - Master renderer
+- **Camera rendering** → `BackgroundRenderer.kt` - OES texture setup
+- **Depth rendering** → `DepthRenderer.kt` - Texture upload & blending
+- **Display rotation** → `DisplayRotationManager.kt` - Critical for orientation
+- **Permission code** → `PermissionManager.kt`
+- **Depth conversion** → `DepthUtils.kt` & `QUICK_REFERENCE.md`
 
 ---
 

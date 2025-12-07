@@ -1,23 +1,33 @@
 # ARCore Depth Estimation Visualization
 
-A production-ready Android Studio project demonstrating **real-time depth estimation visualization** using **ARCore's Depth API** on Android phones with depth sensor support (including Time-of-Flight/ToF sensors).
+A production-ready Android Studio project demonstrating **real-time depth estimation visualization** using **ARCore's Depth API** with proper OpenGL rendering and display orientation handling.
 
 ## Overview
 
-This application captures depth data from the ARCore Depth API, processes 16-bit depth images, and renders them in real-time as a grayscale overlay on the screen. Objects closer to the camera appear **white**, while objects farther away appear **darker/black**, providing an intuitive visual representation of the scene's depth information.
+This application:
+1. Captures live camera feed via ARCore
+2. Acquires 16-bit depth data from sensors
+3. Renders camera feed in real-time using OpenGL ES
+4. Overlays semi-transparent depth visualization on top
+5. Properly handles device rotation for correct orientation
+6. Supports multiple visualization modes (grayscale, heatmap, raw depth)
+
+Objects closer to the camera appear **white**, while objects farther away appear **darker/black**, providing intuitive depth awareness.
 
 ### Key Features
 
-- ✅ Full ARCore Depth API integration (Automatic mode)
-- ✅ Real-time 16-bit depth image acquisition and processing
+- ✅ OpenGL ES 2.0 rendering pipeline (GLSurfaceView)
+- ✅ ARCore Depth API integration (Automatic mode)
+- ✅ Camera background rendering with proper orientation
+- ✅ Real-time 16-bit depth acquisition and processing
 - ✅ Grayscale depth visualization (near = white, far = black)
-- ✅ Proper runtime permission handling for Android 6.0+
-- ✅ Session lifecycle management (resume/pause/destroy)
-- ✅ Error handling and user-friendly dialogs
-- ✅ Status and informational UI overlay
-- ✅ Optimized buffer reuse to minimize memory allocations
+- ✅ Display rotation handling (`session.setDisplayGeometry()`)
+- ✅ Multiple render modes (grayscale, heatmap, raw depth, PiP)
+- ✅ Runtime camera permission handling for Android 6.0+
+- ✅ Full session lifecycle management
+- ✅ Optimized buffer reuse to minimize allocations
 - ✅ Kotlin with full null-safety
-- ✅ Device capability checks (ARCore & Depth features required)
+- ✅ Production-ready error handling and user dialogs
 
 ---
 
@@ -25,22 +35,25 @@ This application captures depth data from the ARCore Depth API, processes 16-bit
 
 ```
 ARCoreDepthEstimation/
-├── settings.gradle.kts                    # Gradle settings
-├── build.gradle.kts                       # Top-level build config
+├── settings.gradle.kts                        # Gradle settings
+├── build.gradle.kts                           # Top-level build config
 ├── app/
-│   ├── build.gradle.kts                   # App module dependencies & config
-│   ├── proguard-rules.pro                 # ProGuard rules
-│   ├── AndroidManifest.xml                # App manifest (permissions, features)
+│   ├── build.gradle.kts                       # App dependencies
+│   ├── proguard-rules.pro                     # ProGuard rules
+│   ├── AndroidManifest.xml                    # Permissions, features
 │   └── src/main/
 │       ├── java/com/example/arcordepth/
-│       │   ├── DepthVisualizationActivity.kt    # Main activity (ARCore lifecycle & depth processing)
-│       │   ├── DepthUtils.kt                    # Depth conversion utilities
-│       │   └── PermissionManager.kt             # Permission handling helpers
+│       │   ├── DepthVisualizationActivity.kt  # Main activity (lifecycle)
+│       │   ├── DepthARRenderer.kt             # Master GL renderer
+│       │   ├── BackgroundRenderer.kt          # Camera feed rendering
+│       │   ├── DepthRenderer.kt               # Depth visualization
+│       │   ├── DisplayRotationManager.kt      # Display rotation handling
+│       │   ├── DepthUtils.kt                  # Conversion utilities
+│       │   └── PermissionManager.kt           # Permission helpers
 │       └── res/
-│           ├── layout/
-│           │   └── activity_depth_visualization.xml  # Main activity layout
-│           └── values/
-│               └── strings.xml            # String resources & theme
+│           ├── layout/activity_depth_visualization.xml
+│           └── values/strings.xml
+└── Documentation (8 .md files)
 ```
 
 ---
@@ -48,6 +61,189 @@ ARCoreDepthEstimation/
 ## Prerequisites
 
 ### Device Requirements
+- 📱 Physical Android device (not emulator) with ARCore support
+- 📏 Depth sensor (ToF/LiDAR recommended): Pixel 4/5/6/7, iPhone depth cameras, Samsung Galaxy devices with ToF
+- 🤖 Android 5.0 (API 21) minimum, Android 12+ recommended
+- 🔌 USB cable for device connection
+
+### Development Environment
+- 💻 Android Studio Hedgehog (2023.1.1) or later
+- 🔧 Android SDK 35 (or compatible)
+- ☕ Java Development Kit (JDK) 11 or later
+- 📦 Gradle 8.0+
+
+---
+
+## Architecture & Rendering Pipeline
+
+### Rendering Architecture
+
+```
+┌─────────────────────────────────────────────────────────────┐
+│                    DepthVisualizationActivity                │
+│         (Manages ARCore session & UI updates)                │
+└──────────────────────────────────┬──────────────────────────┘
+                                   │
+                ┌──────────────────┴──────────────────┐
+                │                                     │
+                ▼                                     ▼
+         ┌─────────────────┐            ┌──────────────────────┐
+         │ GLSurfaceView   │            │ DisplayRotationMgr   │
+         │ (Rendering)     │            │ (Display geometry)   │
+         └────────┬────────┘            └──────────────────────┘
+                  │
+                  ▼
+         ┌──────────────────────┐
+         │  DepthARRenderer     │
+         │ (Master GL Renderer) │
+         └─┬────────────────┬───┘
+           │                │
+    ┌──────▼────────┐  ┌────▼──────────────┐
+    │ BackgroundRdr │  │ DepthRenderer    │
+    │(Camera feed)  │  │(Depth overlay)   │
+    └───────────────┘  └──────────────────┘
+         OES Texture        2D Texture
+    (Camera frame)         (Grayscale)
+```
+
+### Rendering Flow
+
+1. **Frame Acquisition**
+   - `session.setCameraTextureName()` - Set camera texture
+   - `session.update()` - Get current frame
+
+2. **Camera Background Rendering**
+   - BackgroundRenderer draws OES external texture
+   - Fullscreen quad with camera feed
+
+3. **Depth Processing**
+   - `frame.acquireDepthImage16Bits()` - Get 16-bit depth data
+   - Convert each pixel: depth(mm) → normalized [0,1] → grayscale (0-255)
+   - Upload to 2D texture
+
+4. **Depth Overlay Rendering**
+   - DepthRenderer draws 2D depth texture
+   - Semi-transparent with GL_BLEND (60-80% opacity)
+   - Composited on top of camera feed
+
+5. **Display Orientation**
+   - `displayRotationManager.updateSessionIfNeeded(session)`
+   - Calls `session.setDisplayGeometry(rotation, width, height)`
+   - Ensures correct orientation on rotation
+
+---
+
+## Code Walkthrough
+
+### 1. Main Activity - ARCore Lifecycle
+
+```kotlin
+class DepthVisualizationActivity : AppCompatActivity() {
+    private var arSession: Session? = null
+    private var depthARRenderer: DepthARRenderer? = null
+    
+    override fun onResume() {
+        super.onResume()
+        
+        // Create or resume session
+        if (arSession == null) {
+            arSession = Session(this)
+            configureDepthMode(arSession!!)
+            depthARRenderer?.setSession(arSession!!)
+        }
+        
+        // Always resume before rendering
+        arSession?.resume()
+        glSurfaceView.onResume()
+    }
+    
+    override fun onPause() {
+        super.onPause()
+        glSurfaceView.onPause()
+        arSession?.pause()
+    }
+}
+```
+
+### 2. Master Renderer - Orchestrates Everything
+
+```kotlin
+class DepthARRenderer : GLSurfaceView.Renderer {
+    override fun onDrawFrame(gl: GL10?) {
+        // Update display rotation
+        displayRotationManager?.updateSessionIfNeeded(session)
+        
+        // Set camera texture & update
+        session?.setCameraTextureName(bgRenderer.textureId)
+        val frame = session?.update()
+        
+        // Render camera feed
+        bgRenderer.draw(frame)
+        
+        // Acquire & render depth
+        try {
+            val depthImage = frame.acquireDepthImage16Bits()
+            if (depthImage != null) {
+                depthRend.updateDepthTexture(depthImage)
+                depthRend.draw()
+            }
+        } catch (e: NotYetAvailableException) {
+            // Depth initializing, skip
+        }
+    }
+}
+```
+
+### 3. Depth Conversion - 16-bit to Grayscale
+
+```kotlin
+fun updateDepthTexture(depthImage: Image) {
+    val buffer = depthImage.planes[0].buffer
+    
+    for (y in 0 until height) {
+        for (x in 0 until width) {
+            // Read 16-bit little-endian depth (mm)
+            val byte1 = buffer.get().toInt() and 0xFF
+            val byte2 = buffer.get().toInt() and 0xFF
+            val depthMm = byte1 or (byte2 shl 8)
+            val depthMeters = depthMm / 1000f
+            
+            // Normalize to [0,1]
+            val normalized = ((depthMeters - 0.3f) / (5.0f - 0.3f))
+                .coerceIn(0f, 1f)
+            
+            // Map to grayscale: Near=white (255), Far=black (0)
+            val gray = ((1f - normalized) * 255f).toInt()
+            pixels[index] = Color.argb(255, gray, gray, gray)
+        }
+    }
+    
+    // Upload to GL texture
+    bitmap.setPixels(pixels, 0, width, 0, 0, width, height)
+    GLUtils.texImage2D(GL_TEXTURE_2D, 0, bitmap, 0)
+}
+```
+
+### 4. Display Rotation Handling
+
+```kotlin
+class DisplayRotationManager(val activity: Activity?) {
+    fun updateSessionIfNeeded(session: Session) {
+        val rotation = activity?.display?.rotation ?: Surface.ROTATION_0
+        
+        if (rotation != prevRotation) {
+            session.setDisplayGeometry(rotation, screenWidth, screenHeight)
+            prevRotation = rotation
+        }
+    }
+}
+```
+
+---
+
+## Usage
+
+### Basic Workflow
 - **Physical Android device** with:
   - ARCore support (Google Play Services for AR installed)
   - **Depth API support** (devices with ToF, structured light, or stereo depth cameras)

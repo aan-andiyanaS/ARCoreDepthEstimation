@@ -21,17 +21,20 @@ app/
 ├── build.gradle.kts                 ← App dependencies (ARCore 1.42.0, AndroidX, Kotlin)
 ├── proguard-rules.pro               ← ProGuard rules for release builds
 └── src/main/
-    ├── AndroidManifest.xml          ← App manifest with camera, depth, and ARCore permissions
+    ├── AndroidManifest.xml          ← App manifest with camera, ARCore permissions
     ├── java/com/example/arcordepth/
-    │   ├── DepthVisualizationActivity.kt      ← Main activity (ARCore lifecycle, depth processing)
-    │   ├── DepthUtils.kt                       ← Utility functions for depth conversions
-    │   └── PermissionManager.kt                ← Runtime permission handling helper
+    │   ├── DepthVisualizationActivity.kt      ← Main activity (lifecycle, session mgmt)
+    │   ├── DepthARRenderer.kt                 ← Master GL renderer (orchestration)
+    │   ├── BackgroundRenderer.kt              ← Camera feed rendering (OES texture)
+    │   ├── DepthRenderer.kt                   ← Depth visualization overlay
+    │   ├── DisplayRotationManager.kt          ← Display rotation handling
+    │   ├── DepthUtils.kt                      ← Depth conversion utilities
+    │   └── PermissionManager.kt               ← Permission helpers
     └── res/
         ├── layout/
-        │   └── activity_depth_visualization.xml  ← Main activity layout (ImageView + status UI)
+        │   └── activity_depth_visualization.xml  ← Main activity layout (GL surface + overlays)
         └── values/
-            ├── strings.xml                      ← String resources and theme configuration
-            └── colors.xml                       ← Color definitions for UI
+            └── strings.xml                        ← String resources
 ```
 
 ## File Descriptions
@@ -58,34 +61,120 @@ app/
 ### Android Manifest
 
 **app/src/main/AndroidManifest.xml**
-- `<uses-permission>`: CAMERA permission
-- `<uses-feature>`: ARCore, Depth API, Camera.AR, OpenGL ES 2.0 (all required)
+- `<uses-permission>`: CAMERA permission (required)
+- `<uses-feature>`: ARCore, Camera.AR, OpenGL ES 2.0 (required)
 - `<meta-data>`: com.google.ar.core requirement
-- `<activity>`: DepthVisualizationActivity (portrait, fullscreen, exported, launcher)
+- `<activity>`: DepthVisualizationActivity (portrait, fullscreen, launcher)
 
-### Kotlin Source Files
+### Kotlin Source Files (7 Files)
 
 **DepthVisualizationActivity.kt** (Main Activity)
-- ARCore session lifecycle (onCreate, onResume, onPause, onDestroy)
-- ARCore installation and version check
-- Camera permission request/handling (runtime permissions)
-- Depth mode configuration and enablement
-- Frame acquisition and depth image processing
-- Depth-to-grayscale conversion (16-bit → ARGB)
-- Background thread for frame processing (~60 FPS)
-- Error handling and user-friendly dialogs
-- Status UI updates
+- **Purpose**: App entry point, ARCore lifecycle management
+- **Key Methods**:
+  - `onCreate()`: Initialize UI and GL surface
+  - `setupGLSurfaceView()`: Configure renderer and display rotation manager
+  - `onResume()`: Create/resume ARCore session, enable depth
+  - `onPause()`: Pause session and GL rendering
+  - `configureDepthMode()`: Enable Depth API if supported
+  - `onRequestPermissionsResult()`: Handle camera permission
+- **Responsible For**:
+  - ARCore session lifecycle (create, resume, pause, close)
+  - Camera permission requests
+  - Depth mode configuration
+  - GL surface setup
+  - Status UI updates via callbacks
 
-**DepthUtils.kt** (Utilities)
-- `depthToGrayscaleColor()`: Convert 16-bit depth to grayscale ARGB
-- `normalizedDepthToGrayscaleColor()`: Convert normalized [0,1] to grayscale ARGB
-- `depthToHeatmapColor()`: Alternative heat map visualization (blue→green→red)
-- `getDepthVisualizationInfo()`: Helper text for UI status
+**DepthARRenderer.kt** (Master GL Renderer)
+- **Purpose**: Main OpenGL renderer, orchestrates camera + depth rendering
+- **Implements**: `GLSurfaceView.Renderer`
+- **Key Methods**:
+  - `onSurfaceCreated()`: Initialize BackgroundRenderer and DepthRenderer
+  - `onSurfaceChanged()`: Handle screen size changes
+  - `onDrawFrame()`: Main rendering loop
+- **Rendering Flow**:
+  1. Update display rotation (critical for orientation!)
+  2. Set camera texture ID: `session.setCameraTextureName()`
+  3. Update ARCore frame: `session.update()`
+  4. Render camera: `backgroundRenderer.draw(frame)`
+  5. Acquire depth: `frame.acquireDepthImage16Bits()`
+  6. Render depth: `depthRenderer.updateDepthTexture()` + `depthRenderer.draw()`
+- **Responsible For**:
+  - Coordinating multiple renderers
+  - Managing rendering pipeline order
+  - GL state management
+  - Frame update loop
 
-**PermissionManager.kt** (Permission Helper)
-- `hasCameraPermission()`: Check if permission is granted
-- `requestCameraPermission()`: Request permission from user
-- `isPermissionGranted()`: Parse onRequestPermissionsResult
+**BackgroundRenderer.kt** (Camera Feed Rendering)
+- **Purpose**: Render camera feed using OES external texture
+- **Key Methods**:
+  - `createOnGlThread()`: Create shader program, vertex/UV buffers, OES texture
+  - `draw(frame)`: Render fullscreen quad with camera texture
+  - `shutdown()`: Clean up GL resources
+- **Shader**:
+  - Vertex: Standard fullscreen quad with position + UV coords
+  - Fragment: Sample `samplerExternalOES` for camera texture
+- **Extension**: `GL_OES_EGL_image_external` for camera texture support
+- **Texture**: Uses ARCore-managed OES texture (set via `setCameraTextureName()`)
+- **Responsible For**:
+  - Camera feed rendering
+  - OES texture handling
+  - Proper GL state for external textures
+
+**DepthRenderer.kt** (Depth Visualization)
+- **Purpose**: Convert 16-bit depth to grayscale and render as overlay
+- **Key Methods**:
+  - `createOnGlThread()`: Create shader program, vertex/UV/depth texture
+  - `updateDepthTexture(depthImage)`: 
+    1. Read 16-bit depth values (little-endian)
+    2. Convert mm → meters
+    3. Normalize to [0,1] based on NEAR/FAR range
+    4. Map to grayscale: `gray = (1 - normalized) * 255`
+    5. Create ARGB bitmap
+    6. Upload to 2D GL texture
+  - `draw()`: Render fullscreen quad with blending
+  - `shutdown()`: Clean up GL resources
+- **Shader**:
+  - Vertex: Fullscreen quad
+  - Fragment: Sample 2D depth texture with proper opacity
+- **Blending**: `GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA` for semi-transparency
+- **Opacity**: 80% for good depth visibility
+- **Depth Range**: 0.3m (white) to 5.0m (black)
+- **Responsible For**:
+  - Depth image acquisition and conversion
+  - Depth texture management
+  - Overlay rendering with proper blending
+
+**DisplayRotationManager.kt** (Display Rotation)
+- **Purpose**: Handle device rotation, update ARCore session geometry
+- **Key Methods**:
+  - `onSurfaceChanged(width, height)`: Store screen dimensions
+  - `updateSessionIfNeeded(session)`: Detect rotation changes and call `setDisplayGeometry()`
+- **Critical for**:
+  - Correct camera orientation (portrait/landscape)
+  - Proper texture coordinate mapping
+  - ARCore frame-to-screen alignment
+- **Responsible For**:
+  - Monitoring `activity.display.rotation`
+  - Calling `session.setDisplayGeometry(rotation, width, height)`
+  - Caching previous rotation to avoid redundant calls
+
+**DepthUtils.kt** (Depth Utilities)
+- **Purpose**: Helper functions for depth conversions
+- **Key Functions**:
+  - `depthToGrayscaleColor()`: 16-bit mm → grayscale ARGB
+  - `normalizedDepthToGrayscaleColor()`: Normalized [0,1] → grayscale
+  - `depthToHeatmapColor()`: Normalized [0,1] → heatmap color (blue/green/red)
+- **Used By**: DepthRenderer for batch processing
+- **Formula**: `gray = (1 - normalized_depth) * 255` (near=white, far=black)
+
+**PermissionManager.kt** (Permission Helpers)
+- **Purpose**: Runtime camera permission management
+- **Key Functions**:
+  - `hasCameraPermission()`: Check if permission granted
+  - `requestCameraPermission()`: Trigger permission dialog
+  - `isPermissionGranted()`: Helper for parsing results
+- **Used By**: DepthVisualizationActivity
+- **Android Level**: Handles Android 6.0+ runtime permissions
 
 ### Layout Files
 

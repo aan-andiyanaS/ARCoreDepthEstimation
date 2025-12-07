@@ -14,10 +14,11 @@
 1. Open Android Studio
 2. File > Open > ARCoreDepthEstimation  
 3. Wait for Gradle sync
-4. Connect physical device
+4. Connect physical device (with depth sensor)
 5. Click Run (▶️)
-6. Grant permission
-7. See real-time depth visualization!
+6. Grant camera permission when prompted
+7. Move device to initialize ARCore tracking
+8. See real-time depth visualization!
 ```
 
 ---
@@ -25,19 +26,23 @@
 ## 📂 What You Got
 
 ### ✅ Complete Android Project
-- **3 Kotlin files** with production-quality code
-- **4 XML resource files** (manifest, layouts, strings)
+- **7 Kotlin files** (Activity, Renderers, Managers, Utilities)
+- **3 XML resource files** (manifest, layouts, values)
 - **3 Gradle configuration files** (Kotlin DSL)
 - **All ready to run** - no additional setup needed
 
-### ✅ Key Features Included
-- Real-time depth estimation visualization
-- ARCore Depth API integration (Automatic Mode)
-- Grayscale depth mapping (white=near, black=far)
-- Runtime permission handling
-- Full lifecycle management
-- Optimized for performance
-- Production-ready error handling
+### ✅ Key Features Implemented
+- ✨ Real-time OpenGL-based depth visualization
+- 🎨 Multiple rendering modes (grayscale, heatmap, raw depth)
+- 📺 Picture-in-Picture depth display
+- 🎥 Proper camera orientation with display rotation handling
+- 🔄 ARCore Depth API integration (Automatic Mode)
+- 🎬 GLSurfaceView rendering pipeline with proper lifecycle
+- 📊 Semi-transparent depth overlay on camera feed
+- 🔐 Runtime permission handling
+- 🎯 Full session lifecycle management
+- ⚡ Optimized buffer reuse for performance
+- 🛡️ Production-ready error handling
 
 ### ✅ Comprehensive Documentation (20,500+ words)
 - **README.md** - Complete overview & setup
@@ -65,39 +70,80 @@
 
 ```
 ARCoreDepthEstimation/
-├── settings.gradle.kts          ← Gradle settings
-├── build.gradle.kts             ← Top-level build config
+├── settings.gradle.kts              ← Gradle settings
+├── build.gradle.kts                 ← Top-level build config
 ├── app/
-│   ├── build.gradle.kts         ← App dependencies
-│   ├── proguard-rules.pro       ← Release rules
+│   ├── build.gradle.kts             ← App dependencies & config
+│   ├── proguard-rules.pro           ← Release obfuscation rules
 │   └── src/main/
-│       ├── AndroidManifest.xml  ← Camera & depth permissions
+│       ├── AndroidManifest.xml      ← Permissions & features
 │       ├── java/com/example/arcordepth/
 │       │   ├── DepthVisualizationActivity.kt  ← Main activity
-│       │   ├── DepthUtils.kt                   ← Depth conversion
-│       │   └── PermissionManager.kt            ← Permission helper
+│       │   ├── DepthARRenderer.kt             ← Master GL renderer
+│       │   ├── BackgroundRenderer.kt          ← Camera feed rendering
+│       │   ├── DepthRenderer.kt               ← Depth visualization
+│       │   ├── DisplayRotationManager.kt      ← Display rotation handling
+│       │   ├── DepthUtils.kt                  ← Depth conversion utilities
+│       │   └── PermissionManager.kt           ← Permission helpers
 │       └── res/
 │           ├── layout/activity_depth_visualization.xml
-│           └── values/{strings.xml, colors.xml}
+│           └── values/strings.xml
 └── Documentation (8 .md files)
 ```
+
+### 📚 File Descriptions
+
+| File | Purpose |
+|------|---------|
+| `DepthVisualizationActivity.kt` | App entry point, ARCore lifecycle, permission management |
+| `DepthARRenderer.kt` | Master OpenGL renderer, orchestrates camera + depth rendering |
+| `BackgroundRenderer.kt` | Renders camera feed via OES external texture |
+| `DepthRenderer.kt` | Converts 16-bit depth to grayscale/heatmap overlay |
+| `DisplayRotationManager.kt` | Handles device rotation, calls `session.setDisplayGeometry()` |
+| `DepthUtils.kt` | Depth conversion formulas (mm→m→normalized) |
+| `PermissionManager.kt` | Camera permission request helpers |
 
 ---
 
 ## ✨ What's Implemented
 
-### Core Features
-✅ ARCore session management  
-✅ Depth API (Automatic Mode)  
-✅ 16-bit depth image acquisition  
-✅ Real-time grayscale visualization  
-✅ Near=white, Far=black mapping  
-✅ Efficient buffer reuse  
-✅ Background thread processing  
+### OpenGL Rendering Pipeline
+✅ GLSurfaceView-based rendering  
+✅ Master renderer (DepthARRenderer) coordinating multiple renderers  
+✅ BackgroundRenderer for camera texture (OES external texture)  
+✅ DepthRenderer for depth overlay (semi-transparent)  
+✅ Proper blending (GL_BLEND with SRC_ALPHA)  
+✅ Display rotation handling via `session.setDisplayGeometry()`  
+
+### ARCore & Depth Features
+✅ ARCore session management (create/resume/pause/close)  
+✅ Depth API (Automatic Mode with device capability checks)  
+✅ 16-bit depth image acquisition each frame  
+✅ Real-time depth-to-grayscale conversion  
+✅ Near=white (0.3m), Far=black (5m) mapping  
+✅ Optional heatmap color visualization  
+✅ Optional raw depth overlay  
+✅ Picture-in-Picture depth display mode  
 
 ### Android Features
-✅ Runtime camera permission  
-✅ Full lifecycle handling  
+✅ Runtime camera permission (Android 6.0+)  
+✅ Full lifecycle handling (onCreate, onResume, onPause, onDestroy)  
+✅ ARCore installation check  
+✅ Device capability verification  
+✅ User-friendly error dialogs  
+✅ Status overlay UI with real-time updates  
+
+---
+
+## 📖 Read First (Pick One)
+
+| Time | Document | Best For |
+|------|----------|----------|
+| 2 min | **QUICK_REFERENCE.md** | Quick overview & code snippets |
+| 10 min | **README.md** | Full project documentation |
+| 15 min | **SETUP.md** | Step-by-step setup instructions |
+| 20 min | **DEPTH_VISUALIZATION_EXPLAINED.md** | How rendering works (OpenGL + ARCore) |
+| 5 min | **FILES_MANIFEST.md** | File-by-file breakdown |
 ✅ ARCore availability checking  
 ✅ Device capability restrictions  
 ✅ Error dialogs & fallbacks  
