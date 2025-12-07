@@ -1,330 +1,105 @@
 # ARCore Depth Estimation Visualization
 
-A production-ready Android Studio project demonstrating **real-time depth estimation visualization** using **ARCore's Depth API** on Android phones with depth sensor support (including Time-of-Flight/ToF sensors).
+Android app that overlays ARCore Depth API data as a color heatmap on the live camera feed. The app uses `Config.DepthMode.AUTOMATIC`, a `GLSurfaceView`, and OpenGL renderers to combine the camera background with a semi-transparent depth overlay.
 
-## Overview
+## What the app does
+- Uses a single `DepthVisualizationActivity` with a `GLSurfaceView`
+- Configures `Session` depth mode automatically when supported
+- Renders the camera stream via `BackgroundRenderer`
+- Converts 16-bit depth images to a **heatmap** in `DepthRenderer`
+  - Near ≈ 0.25 m → red/orange
+  - Mid ≈ 1.0 m → green/yellow
+  - Far ≈ 3.0 m+ → blue (darker when farther)
+  - Invalid/zero depth → transparent
+- Updates a small status overlay with depth availability and resolution
+- Handles ARCore availability checks and camera permission prompts
 
-This application captures depth data from the ARCore Depth API, processes 16-bit depth images, and renders them in real-time as a grayscale overlay on the screen. Objects closer to the camera appear **white**, while objects farther away appear **darker/black**, providing an intuitive visual representation of the scene's depth information.
-
-### Key Features
-
-- ✅ Full ARCore Depth API integration (Automatic mode)
-- ✅ Real-time 16-bit depth image acquisition and processing
-- ✅ Grayscale depth visualization (near = white, far = black)
-- ✅ Proper runtime permission handling for Android 6.0+
-- ✅ Session lifecycle management (resume/pause/destroy)
-- ✅ Error handling and user-friendly dialogs
-- ✅ Status and informational UI overlay
-- ✅ Optimized buffer reuse to minimize memory allocations
-- ✅ Kotlin with full null-safety
-- ✅ Device capability checks (ARCore & Depth features required)
-
----
-
-## Project Structure
-
+## Project structure
 ```
 ARCoreDepthEstimation/
-├── settings.gradle.kts                    # Gradle settings
-├── build.gradle.kts                       # Top-level build config
-├── app/
-│   ├── build.gradle.kts                   # App module dependencies & config
-│   ├── proguard-rules.pro                 # ProGuard rules
-│   ├── AndroidManifest.xml                # App manifest (permissions, features)
-│   └── src/main/
-│       ├── java/com/example/arcordepth/
-│       │   ├── DepthVisualizationActivity.kt    # Main activity (ARCore lifecycle & depth processing)
-│       │   ├── DepthUtils.kt                    # Depth conversion utilities
-│       │   └── PermissionManager.kt             # Permission handling helpers
-│       └── res/
-│           ├── layout/
-│           │   └── activity_depth_visualization.xml  # Main activity layout
-│           └── values/
-│               └── strings.xml            # String resources & theme
+├─ settings.gradle.kts
+├─ build.gradle.kts
+├─ app/
+│  ├─ build.gradle.kts
+│  ├─ proguard-rules.pro
+│  └─ src/main/
+│     ├─ AndroidManifest.xml
+│     ├─ java/com/example/arcordepth/
+│     │  ├─ DepthVisualizationActivity.kt   # Activity, session/permission wiring, UI overlay text
+│     │  ├─ DepthARRenderer.kt              # GL renderer that drives ARCore frames
+│     │  ├─ BackgroundRenderer.kt           # Draws camera texture
+│     │  ├─ DepthRenderer.kt                # Builds and draws depth heatmap texture
+│     │  ├─ DisplayRotationManager.kt       # Keeps display geometry in sync
+│     │  ├─ DepthUtils.kt                   # Extra helpers (grayscale/heatmap utilities)
+│     │  └─ PermissionManager.kt            # Unused helper kept for reuse
+│     └─ res/
+│        ├─ layout/activity_depth_visualization.xml  # GLSurfaceView + status/legend overlay
+│        └─ values/{strings.xml, colors.xml}
+└─ Documentation (.md files)
 ```
 
----
-
-## Prerequisites
-
-### Device Requirements
-- **Physical Android device** with:
-  - ARCore support (Google Play Services for AR installed)
-  - **Depth API support** (devices with ToF, structured light, or stereo depth cameras)
-  - Android 5.0 (API 24) or higher (recommended: API 28+)
-
-### Supported Devices (Examples)
-- Google Pixel 5, 6, 7, 8, 9 series (built-in ToF)
-- Samsung Galaxy S21+ with ToF
-- OPPO, OnePlus, Xiaomi flagship models with ToF
-- Devices with ARCore and any depth sensor supported by ARCore
-
-**⚠️ Note:** The Android Emulator does NOT support ARCore Depth API. You must test on a physical device.
-
-### Development Environment
+## Requirements
+- Physical Android device with Google Play Services for AR
+- Depth API support for best results (ToF/stereo/structured light); app still runs with depth off
+- Android 5.0 (API 24) or higher
 - Android Studio Hedgehog (2023.1.1) or later
-- Android SDK 35 (installed via SDK Manager)
-- Gradle 8.1+
-- Kotlin 1.9+
+- SDK 35, Kotlin 1.9.10, Gradle plugin 8.1.x
 
----
+## Setup
+1. Open the project in Android Studio (`File > Open > ARCoreDepthEstimation`).
+2. Let Gradle sync and ensure SDK 35 is installed.
+3. Connect a physical device with USB debugging enabled.
+4. Run the app (`Run > Run 'app'`); grant camera permission on device.
 
-## Setup & Installation
-
-### 1. Clone/Import Project
-Open Android Studio and import this project as an existing Android Studio project.
-
-### 2. Verify Dependencies
-The project uses:
-- **ARCore**: `com.google.ar:core:1.42.0`
-- **AndroidX**: appcompat, constraintlayout, material
-- **Kotlin**: 1.9.10
-
-All dependencies are declared in `app/build.gradle.kts`. No manual JAR downloads needed.
-
-### 3. Update ARCore Version (Optional)
-If a newer ARCore version is available, update in `app/build.gradle.kts`:
-```kotlin
-implementation("com.google.ar:core:1.50.0")  // Replace with latest version
-```
-
-### 4. Build the Project
-```bash
-./gradlew clean build
-```
-
-### 5. Deploy to Physical Device
-
-#### Option A: Using Android Studio
-1. Connect your Android device via USB
-2. Enable **Developer Mode** and **USB Debugging** on the device
-3. Click **Run** (▶️) in Android Studio
-4. Select your device from the dialog
-
-#### Option B: Using Command Line
+### Command line
 ```bash
 ./gradlew installDebug
 adb shell am start -n com.example.arcordepth/.DepthVisualizationActivity
 ```
 
----
+## How it works
+1. **Session configuration**  
+   `DepthVisualizationActivity` checks ARCore availability, requests camera permission, and configures `Config.DepthMode.AUTOMATIC` when supported. Depth is optional in the manifest (`com.google.ar.core.depth` is not required), so the app can still start if a device lacks depth.
 
-## How to Use
+2. **Rendering loop**  
+   `DepthARRenderer` runs on the GL thread. Each frame it:
+   - Updates display geometry via `DisplayRotationManager`
+   - Sets the camera texture for ARCore and calls `session.update()`
+   - Draws the camera background
+   - Tries `frame.acquireDepthImage16Bits()`; if available, forwards the image to `DepthRenderer`
 
-1. **Launch the app** on a supported device
-2. **Grant camera permission** when prompted
-3. **Move your device** around the scene
-   - The app requires initial motion to calibrate tracking
-   - Once ARCore has enough features to track, depth estimation begins
-4. **Observe the depth visualization**:
-   - White areas = objects near the camera (closer depth values)
-   - Black/dark areas = objects far from the camera (greater depth values)
-   - Gray areas = intermediate distances
-5. **Monitor the status** in the top-left corner:
-   - "Depth Available: YES" = Depth data is flowing
-   - "Depth Available: Waiting..." = ARCore is initializing or tracking is insufficient
+3. **Depth processing** (`DepthRenderer`)  
+   - Reads the 16-bit depth plane (millimeters) with little-endian stride handling
+   - Converts to meters and maps to a heatmap:
+     - `<= 0.25 m` → red/orange
+     - `0.25–1.0 m` → orange → green
+     - `1.0–3.0 m` → green → blue
+     - `> 3.0 m` → dark blue
+   - Writes pixels into a reused `Bitmap`, uploads it as a GL texture, and draws a fullscreen quad with alpha blending (`uAlpha` plus per-pixel alpha 170)
 
-### On-Screen Information
-- **Status Text**: Shows depth availability and resolution
-- **Legend**: "White = Near | Black = Far"
+4. **UI overlay**  
+   The layout overlays two `TextView`s on top of the `GLSurfaceView`. `DepthARRenderer` notifies the activity each frame to show depth availability and the latest depth resolution. A legend clarifies the heatmap colors: `Red = Near | Green/Orange = Mid | Blue = Far`.
 
----
-
-## Technical Details
-
-### ARCore Depth API Integration
-
-The app uses ARCore's **Automatic Depth Mode**, which internally:
-- Fuses camera video frames
-- Incorporates device motion sensors (IMU)
-- Incorporates hardware depth sensors if available (ToF, structured light, stereo)
-- Applies proprietary algorithms to estimate scene depth
-
-#### Key ARCore Calls
-```kotlin
-// 1. Create and resume session
-val session = Session(context)
-
-// 2. Check and configure depth mode
-if (session.isDepthModeSupported(Config.DepthMode.AUTOMATIC)) {
-    config.depthMode = Config.DepthMode.AUTOMATIC
-    session.configure(config)
-}
-
-// 3. Each frame, acquire depth image
-frame.acquireDepthImage16Bits().use { depthImage ->
-    // Process 16-bit depth data (in millimeters)
-}
-```
-
-### Depth-to-Grayscale Conversion
-
-The depth visualization pipeline:
-
-1. **Acquire Depth Image**: 16-bit grayscale image from `frame.acquireDepthImage16Bits()`
-   - Each pixel is a 16-bit unsigned integer (0 to 65535)
-   - Values represent distance in **millimeters**
-
-2. **Define Depth Range**:
-   ```kotlin
-   val NEAR_METERS = 0.3f  // 30 cm (closest meaningful depth)
-   val FAR_METERS = 5.0f   // 5 m (farthest visualization distance)
-   ```
-
-3. **Normalize to [0, 1]**:
-   ```kotlin
-   val depthMeters = depthMm / 1000f
-   val normalized = ((depthMeters - NEAR_METERS) / (FAR_METERS - NEAR_METERS))
-       .coerceIn(0f, 1f)
-   ```
-
-4. **Map to Grayscale**:
-   ```kotlin
-   val intensity = 1f - normalized  // Invert: near = white, far = black
-   val grayValue = (intensity * 255f).toInt()
-   val color = Color.argb(255, grayValue, grayValue, grayValue)
-   ```
-
-5. **Render**: Draw the computed pixels to a `Bitmap` and display on `ImageView`
-
-### How ToF Integration Works (Transparent)
-
-When your device has a ToF (Time-of-Flight) sensor:
-
-1. **ARCore automatically detects it** at runtime
-2. **Fuses ToF depth with camera frames** to improve accuracy
-3. **You don't access the ToF sensor directly** — ARCore handles it internally
-4. **The Depth API abstract away the sensor type** — your code just reads the fused depth image
-
-This abstraction ensures compatibility across different sensor types (ToF, structured light, stereo, monocular + motion).
-
----
-
-## Performance Considerations
-
-### Optimization Techniques Used
-
-1. **Buffer Reuse**: The `depthBuffer` IntArray is allocated once and reused each frame
-2. **Bitmap Reuse**: Bitmap dimensions are checked; recreation only happens if resolution changes
-3. **Threading**: Depth processing runs on a separate thread to avoid blocking the UI
-4. **Frame Rate**: Capped at ~60 FPS with 16ms sleep between iterations
-
-### Tips for Better Performance
-
-- Ensure minimum frame rate: depth processing can be computationally intensive
-- On slower devices, consider downsampling the depth image (reduce width/height)
-- Avoid excessive bitmap reallocations in `processDepthImage`
-- Monitor memory usage in Android Profiler
-
----
+## Key files and tunables
+- `DepthRenderer.kt`
+  - Color stops: `NEAR_METERS = 0.25f`, `MID_METERS = 1.0f`, `FAR_METERS = 3.0f`
+  - Global overlay alpha: `OVERLAY_ALPHA = 0.75f`
+  - Per-pixel alpha: `170` when depth is valid; transparent when depth is zero/invalid
+- `DepthUtils.kt`
+  - Grayscale and heatmap helpers for experiments; not used by the main renderer
+- `AndroidManifest.xml`
+  - `com.google.ar.core.depth` is marked `required="false"`; depth is opportunistic
 
 ## Troubleshooting
+- **Depth Supported: OFF** — Device/Play Services lacks Depth API; the app will show only the camera feed.
+- **Depth Available: Waiting...** — Move the device to help ARCore initialize tracking; depth frames may take a moment to stream.
+- **Black overlay or no colors** — Depth frames not available; watch logcat for `DepthARRenderer` messages and confirm device depth support.
+- **ARCore not installed** — Install/update “Google Play Services for AR” from the Play Store when prompted.
 
-### "Depth Available: Waiting..."
-- **Cause**: ARCore is still initializing or tracking quality is low
-- **Solution**: Move the device around slowly to give ARCore time to map the environment
-
-### "Depth Supported: OFF"
-- **Cause**: Your device or ARCore version doesn't support the Depth API
-- **Solution**: Update Google Play Services for AR; ensure device supports ARCore Depth
-- **Reference**: Check [ARCore Depth API Support](https://developers.google.com/ar/develop/java/depth)
-
-### App Crashes on Startup
-- **Cause**: ARCore not installed or outdated
-- **Solution**: Install/update Google Play Services for AR from the Play Store
-
-### Camera Permission Denied
-- **Cause**: Permission not granted or revoked
-- **Solution**: 
-  - Re-grant permission in Settings > Apps > ARCore Depth Visualization > Permissions > Camera
-  - Uninstall and reinstall the app
-
-### Black Screen / No Depth Visualization
-- **Cause**: Depth image acquisition failed or device doesn't support Depth API
-- **Solution**:
-  - Ensure you're using a supported device
-  - Check logcat for error messages
-  - Move the device to improve tracking stability
-
----
-
-## Code Examples
-
-### Example 1: Check Depth Support
-```kotlin
-val session = Session(context)
-val isSupported = session.isDepthModeSupported(Config.DepthMode.AUTOMATIC)
-Log.i("Depth", "Depth API Supported: $isSupported")
-```
-
-### Example 2: Acquire and Process Depth
-```kotlin
-val frame = session.update()
-try {
-    frame.acquireDepthImage16Bits().use { depthImage ->
-        val width = depthImage.width
-        val height = depthImage.height
-        // Process depth data here
-    }
-} catch (e: NotYetAvailableException) {
-    Log.w("Depth", "Depth not yet available")
-}
-```
-
-### Example 3: Depth-to-Grayscale (Utility Function)
-```kotlin
-val depthMm = 1500  // 1.5 meters (1500 mm)
-val color = DepthUtils.depthToGrayscaleColor(depthMm)
-// Result: 50% gray ARGB color (objects at 1.5m are medium gray)
-```
-
----
-
-## References
-
-- [Google ARCore Depth API Documentation](https://developers.google.com/ar/develop/java/depth)
-- [ARCore Java API Reference](https://developers.google.com/ar/reference/java)
-- [Android Camera2 16-bit Image Handling](https://developer.android.com/reference/android/graphics/ImageFormat#RAW_DEPTH)
-- [Kotlin Android Development Guide](https://developer.android.com/kotlin)
-
----
+## Notes
+- Rendering and depth processing run on the GL thread; there is no separate worker thread for depth.
+- View binding is enabled but the activity currently uses `findViewById`.
+- The app targets SDK 35, min SDK 24, and uses Java/Kotlin 1.8 bytecode.
 
 ## License
-
-This project is provided as-is for educational and commercial use. Feel free to modify and distribute as needed.
-
----
-
-## Contributing & Support
-
-For issues, improvements, or questions:
-1. Check the troubleshooting section above
-2. Review the logcat output (Run > Logcat in Android Studio)
-3. Verify device compatibility with ARCore Depth API
-4. Test on a different ARCore-supported device if possible
-
----
-
-## Version History
-
-- **v1.0** (2025-12-07)
-  - Initial release
-  - ARCore 1.42.0 integration
-  - Real-time grayscale depth visualization
-  - Full lifecycle and permission management
-
----
-
-## Summary
-
-This project demonstrates a complete, production-ready implementation of the ARCore Depth API on Android. It showcases:
-
-✅ Proper ARCore session lifecycle  
-✅ Runtime permission handling  
-✅ 16-bit depth image acquisition  
-✅ Real-time grayscale visualization  
-✅ Efficient buffer reuse  
-✅ Clear error handling  
-✅ Device capability checking  
-
-Use this as a foundation for your own depth-based AR applications!
+Provided as-is for learning and extension. Use freely in your own projects.
